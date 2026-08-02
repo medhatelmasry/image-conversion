@@ -1,0 +1,162 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Image Converter – Browse Files";
+}
+
+<div class="container-fluid py-4">
+    <h1 class="mb-1"><i class="bi bi-image me-2"></i>Image Format Converter</h1>
+    <p class="text-muted mb-4">Browse to any <strong>.svg</strong>, <strong>.png</strong>, or <strong>.jpg</strong> file and convert it to another format.</p>
+
+    <div class="row">
+        <!-- Directory navigation -->
+        <div class="col-md-5 col-lg-4">
+            <div class="card shadow-sm mb-3">
+                <div class="card-header d-flex align-items-center gap-2">
+                    <i class="bi bi-folder2-open"></i>
+                    <span class="text-truncate small" title="@Model.CurrentDirectory">@Model.CurrentDirectory</span>
+                </div>
+                <div class="card-body p-0">
+                    <!-- Breadcrumb nav -->
+                    @if (Model.Breadcrumbs.Any())
+                    {
+                        <nav class="px-3 pt-2 pb-1">
+                            <ol class="breadcrumb breadcrumb-sm mb-0 flex-nowrap overflow-auto">
+                                @foreach (var crumb in Model.Breadcrumbs)
+                                {
+                                    @if (crumb == Model.Breadcrumbs.Last())
+                                    {
+                                        <li class="breadcrumb-item active text-truncate" style="max-width:120px">@crumb.Label</li>
+                                    }
+                                    else
+                                    {
+                                        <li class="breadcrumb-item">
+                                            <a href="?dir=@Uri.EscapeDataString(crumb.Path)">@crumb.Label</a>
+                                        </li>
+                                    }
+                                }
+                            </ol>
+                        </nav>
+                        <hr class="my-1" />
+                    }
+
+                    <ul class="list-group list-group-flush" style="max-height:60vh; overflow-y:auto;">
+                        @if (Model.ParentDirectory != null)
+                        {
+                            <li class="list-group-item list-group-item-action py-1">
+                                <a href="?dir=@Uri.EscapeDataString(Model.ParentDirectory)" class="text-decoration-none text-body">
+                                    <i class="bi bi-arrow-up-circle me-2 text-secondary"></i>..
+                                </a>
+                            </li>
+                        }
+
+                        @foreach (var dir in Model.SubDirectories)
+                        {
+                            <li class="list-group-item list-group-item-action py-1">
+                                <a href="?dir=@Uri.EscapeDataString(dir.FullName)" class="text-decoration-none text-body">
+                                    <i class="bi bi-folder-fill me-2 text-warning"></i>@dir.Name
+                                </a>
+                            </li>
+                        }
+
+                        @foreach (var file in Model.ImageFiles)
+                        {
+                            var icon = file.Extension.ToLower() == ".svg" ? "bi-filetype-svg" : "bi-file-image";
+                            var badge = file.Extension.ToLower().TrimStart('.');
+                            var isSelected = file.FullName == Model.SelectedFile;
+                            <li class="list-group-item list-group-item-action py-1 @(isSelected ? "active" : "")">
+                                <a href="?dir=@Uri.EscapeDataString(Model.CurrentDirectory)&file=@Uri.EscapeDataString(file.FullName)"
+                                   class="text-decoration-none @(isSelected ? "text-white" : "text-body") d-flex align-items-center gap-2">
+                                    <i class="bi @icon flex-shrink-0"></i>
+                                    <span class="text-truncate flex-grow-1">@file.Name</span>
+                                    <span class="badge @(isSelected ? "bg-light text-dark" : "bg-secondary") text-uppercase" style="font-size:.65rem">@badge</span>
+                                </a>
+                            </li>
+                        }
+
+                        @if (!Model.SubDirectories.Any() && !Model.ImageFiles.Any())
+                        {
+                            <li class="list-group-item text-muted small py-3 text-center">No images or folders here</li>
+                        }
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <!-- Conversion panel -->
+        <div class="col-md-7 col-lg-8">
+            @if (!string.IsNullOrEmpty(Model.SelectedFile))
+            {
+                <div class="card shadow-sm">
+                    <div class="card-header">
+                        <i class="bi bi-sliders me-2"></i>Convert: <strong>@Model.SelectedFileName</strong>
+                    </div>
+                    <div class="card-body">
+                        <form method="post" asp-page-handler="Convert">
+                            <input type="hidden" name="inputPath" value="@Model.SelectedFile" />
+
+                            <div class="row g-3 align-items-end">
+                                <div class="col-sm-4">
+                                    <label class="form-label fw-semibold">Output Format</label>
+                                    <select name="outputFormat" class="form-select">
+                                        @foreach (var fmt in Model.AvailableFormats)
+                                        {
+                                            <option value="@fmt">@fmt.ToString().ToUpper()</option>
+                                        }
+                                    </select>
+                                </div>
+
+                                @if (Model.IsSvgSelected)
+                                {
+                                    <div class="col-sm-4">
+                                        <label class="form-label fw-semibold">Scale</label>
+                                        <select name="scale" class="form-select">
+                                            <option value="1">1× (original)</option>
+                                            <option value="2" selected>2× (recommended)</option>
+                                            <option value="3">3×</option>
+                                            <option value="4">4×</option>
+                                        </select>
+                                    </div>
+                                }
+
+                                <div class="col-sm-4">
+                                    <button type="submit" class="btn btn-primary w-100">
+                                        <i class="bi bi-arrow-left-right me-1"></i>Convert
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+
+                        <!-- Preview of selected file -->
+                        <hr />
+                        <h6 class="text-muted">Preview</h6>
+                        @if (Model.IsSvgSelected)
+                        {
+                            <div class="border rounded p-2 bg-light text-center">
+                                <img src="/api/preview?path=@Uri.EscapeDataString(Model.SelectedFile)"
+                                     alt="SVG preview" class="img-fluid" style="max-height:300px" />
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="border rounded p-2 bg-light text-center">
+                                <img src="/api/preview?path=@Uri.EscapeDataString(Model.SelectedFile)"
+                                     alt="Image preview" class="img-fluid" style="max-height:300px" />
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="card shadow-sm border-dashed h-100">
+                    <div class="card-body d-flex flex-column justify-content-center align-items-center text-muted py-5">
+                        <i class="bi bi-arrow-left-circle display-4 mb-3"></i>
+                        <p class="lead">Select an image file from the browser</p>
+                        <p class="small">Supported: <code>.svg</code>, <code>.png</code>, <code>.jpg</code></p>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
