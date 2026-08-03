@@ -6,7 +6,10 @@ namespace svg2png_web.Pages;
 
 public class IndexModel(ImageConversionService converter) : PageModel
 {
-    private static readonly string[] AllowedExtensions = [".svg", ".png", ".jpg", ".jpeg"];
+    public static IReadOnlyList<ImageFormat> AllFormats => ImageConversionService.AllFormats;
+
+    private static readonly HashSet<string> AllowedExtensions =
+        AllFormats.SelectMany(f => f.Extensions).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public string CurrentDirectory { get; private set; } = string.Empty;
     public string? ParentDirectory { get; private set; }
@@ -15,8 +18,9 @@ public class IndexModel(ImageConversionService converter) : PageModel
     public string? SelectedFile { get; private set; }
     public string SelectedFileName => SelectedFile is null ? string.Empty : Path.GetFileName(SelectedFile);
     public List<Breadcrumb> Breadcrumbs { get; private set; } = [];
-    public IEnumerable<ConversionFormat> AvailableFormats { get; private set; } = [];
+    public IEnumerable<ImageFormat> AvailableFormats { get; private set; } = [];
     public bool IsSvgSelected { get; private set; }
+    public ImageFormat? SelectedFormat { get; private set; }
 
     public void OnGet(string? dir, string? file)
     {
@@ -25,10 +29,11 @@ public class IndexModel(ImageConversionService converter) : PageModel
 
         if (!string.IsNullOrEmpty(file) && System.IO.File.Exists(file))
         {
-            var ext = Path.GetExtension(file).ToLowerInvariant();
-            if (AllowedExtensions.Contains(ext))
+            var fmt = ImageConversionService.GetFormatByExtension(file);
+            if (fmt?.CanBeInput == true)
             {
                 SelectedFile = file;
+                SelectedFormat = fmt;
                 AvailableFormats = ImageConversionService.GetAvailableOutputFormats(file);
                 IsSvgSelected = ImageConversionService.IsSvg(file);
             }
@@ -42,12 +47,9 @@ public class IndexModel(ImageConversionService converter) : PageModel
         if (!System.IO.File.Exists(inputPath))
             return BadRequest("File not found.");
 
-        if (!Enum.TryParse<ConversionFormat>(outputFormat, true, out var format))
-            return BadRequest("Invalid output format.");
-
         try
         {
-            var result = converter.Convert(inputPath, format, scale);
+            var result = converter.Convert(inputPath, outputFormat, scale);
             string baseName = Path.GetFileNameWithoutExtension(inputPath);
             string downloadName = baseName + result.FileExtension;
             return new FileContentResult(result.Data, result.ContentType)
@@ -81,7 +83,7 @@ public class IndexModel(ImageConversionService converter) : PageModel
                 .ToList();
 
             ImageFiles = di.GetFiles()
-                .Where(f => AllowedExtensions.Contains(f.Extension.ToLowerInvariant()))
+                .Where(f => AllowedExtensions.Contains(f.Extension))
                 .OrderBy(f => f.Name)
                 .ToList();
         }
@@ -109,5 +111,6 @@ public class IndexModel(ImageConversionService converter) : PageModel
 
     public record Breadcrumb(string Label, string Path);
 }
+
 
 

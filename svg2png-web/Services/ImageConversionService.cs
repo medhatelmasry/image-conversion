@@ -1,165 +1,239 @@
+using ImageMagick;
 using Svg.Skia;
 using SkiaSharp;
 
 namespace svg2png_web.Services;
 
-public enum ConversionFormat { Png, Jpg, Svg }
+/// <summary>
+/// Describes a supported image format with its file extensions, MIME type, and display name.
+/// </summary>
+public record ImageFormat(
+    string Id,           // used in URLs / form values  e.g. "png"
+    string DisplayName,  // shown in UI                 e.g. "PNG"
+    string[] Extensions, // file extensions             e.g. [".png"]
+    string ContentType,  // MIME type                   e.g. "image/png"
+    bool CanBeOutput,    // can be a conversion target?
+    bool CanBeInput      // can be a conversion source?
+);
 
 public record ConversionResult(byte[] Data, string ContentType, string FileExtension);
 
 public class ImageConversionService
 {
-    private static readonly string[] RasterExtensions = [".png", ".jpg", ".jpeg"];
-    private static readonly string[] SvgExtensions = [".svg"];
+    // All supported formats. SVG is handled specially (vector vs raster pipeline).
+    public static readonly IReadOnlyList<ImageFormat> AllFormats =
+    [
+        new("svg",  "SVG",           [".svg"],          "image/svg+xml",   CanBeOutput: true,  CanBeInput: true),
+        new("png",  "PNG",           [".png"],           "image/png",       CanBeOutput: true,  CanBeInput: true),
+        new("jpg",  "JPEG",          [".jpg", ".jpeg"],  "image/jpeg",      CanBeOutput: true,  CanBeInput: true),
+        new("webp", "WebP",          [".webp"],          "image/webp",      CanBeOutput: true,  CanBeInput: true),
+        new("bmp",  "BMP",           [".bmp"],           "image/bmp",       CanBeOutput: true,  CanBeInput: true),
+        new("gif",  "GIF",           [".gif"],           "image/gif",       CanBeOutput: true,  CanBeInput: true),
+        new("tiff", "TIFF",          [".tiff", ".tif"],  "image/tiff",      CanBeOutput: true,  CanBeInput: true),
+        new("ico",  "ICO",           [".ico"],           "image/x-icon",    CanBeOutput: true,  CanBeInput: true),
+        new("tga",  "TGA",           [".tga"],           "image/x-tga",     CanBeOutput: true,  CanBeInput: true),
+        new("avif", "AVIF",          [".avif"],          "image/avif",      CanBeOutput: true,  CanBeInput: true),
+        new("heic", "HEIC",          [".heic", ".heif"], "image/heic",      CanBeOutput: false, CanBeInput: true),
+        new("ppm",  "PPM",           [".ppm"],           "image/x-ppm",     CanBeOutput: true,  CanBeInput: true),
+        new("pgm",  "PGM",           [".pgm"],           "image/x-pgm",     CanBeOutput: true,  CanBeInput: true),
+        new("pbm",  "PBM",           [".pbm"],           "image/x-pbm",     CanBeOutput: true,  CanBeInput: true),
+        new("pcx",  "PCX",           [".pcx"],           "image/x-pcx",     CanBeOutput: true,  CanBeInput: true),
+        new("dds",  "DDS",           [".dds"],           "image/vnd.ms-dds", CanBeOutput: true, CanBeInput: true),
+        new("xbm",  "XBM",           [".xbm"],           "image/x-xbm",     CanBeOutput: true,  CanBeInput: true),
+    ];
+
+    private static readonly Dictionary<string, ImageFormat> ByExtension =
+        AllFormats
+            .SelectMany(f => f.Extensions.Select(ext => (ext, f)))
+            .ToDictionary(x => x.ext, x => x.f, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Dictionary<string, ImageFormat> ById =
+        AllFormats.ToDictionary(f => f.Id, StringComparer.OrdinalIgnoreCase);
+
+    public static ImageFormat? GetFormatByExtension(string filePath)
+    {
+        var ext = Path.GetExtension(filePath);
+        return ByExtension.GetValueOrDefault(ext);
+    }
+
+    public static ImageFormat? GetFormatById(string id) => ById.GetValueOrDefault(id);
 
     public static bool IsSvg(string filePath) =>
-        SvgExtensions.Contains(Path.GetExtension(filePath).ToLowerInvariant());
+        Path.GetExtension(filePath).Equals(".svg", StringComparison.OrdinalIgnoreCase);
 
-    public static bool IsRaster(string filePath) =>
-        RasterExtensions.Contains(Path.GetExtension(filePath).ToLowerInvariant());
+    public static bool IsSupportedInput(string filePath) =>
+        GetFormatByExtension(filePath)?.CanBeInput ?? false;
 
-    public static IEnumerable<ConversionFormat> GetAvailableOutputFormats(string inputPath)
+    /// <summary>Returns valid output formats for the given input file (excludes same format).</summary>
+    public static IEnumerable<ImageFormat> GetAvailableOutputFormats(string inputPath)
     {
-        if (IsSvg(inputPath))
+        var inputFmt = GetFormatByExtension(inputPath);
+        if (inputFmt is null) yield break;
+
+        foreach (var fmt in AllFormats)
         {
-            yield return ConversionFormat.Png;
-            yield return ConversionFormat.Jpg;
-        }
-        else if (IsRaster(inputPath))
-        {
-            yield return ConversionFormat.Svg;
+            if (!fmt.CanBeOutput) continue;
+            if (fmt.Id == inputFmt.Id) continue;  // skip same format
+            yield return fmt;
         }
     }
 
-    public ConversionResult Convert(string inputPath, ConversionFormat outputFormat, float scale = 1.0f)
+    public ConversionResult Convert(string inputPath, string outputFormatId, float scale = 1.0f)
     {
-        if (IsSvg(inputPath))
-        {
-            return outputFormat switch
-            {
-                ConversionFormat.Png => SvgToRaster(inputPath, SKEncodedImageFormat.Png, scale),
-                ConversionFormat.Jpg => SvgToRaster(inputPath, SKEncodedImageFormat.Jpeg, scale),
-                _ => throw new InvalidOperationException("Cannot convert SVG to SVG.")
-            };
-        }
-        else if (IsRaster(inputPath))
-        {
-            if (outputFormat == ConversionFormat.Svg)
-                return RasterToSvg(inputPath);
+        var outputFmt = GetFormatById(outputFormatId)
+            ?? throw new InvalidOperationException($"Unknown output format: {outputFormatId}");
 
-            throw new InvalidOperationException("Cannot convert raster image to raster.");
-        }
+        if (!outputFmt.CanBeOutput)
+            throw new InvalidOperationException($"{outputFmt.DisplayName} cannot be used as an output format.");
 
-        throw new InvalidOperationException("Unsupported input format.");
+        bool inputIsSvg = IsSvg(inputPath);
+
+        return (inputIsSvg, outputFmt.Id) switch
+        {
+            (true, "svg")  => throw new InvalidOperationException("Input is already SVG."),
+            (true, _)      => SvgToRaster(inputPath, outputFmt, scale),
+            (false, "svg") => RasterToSvg(inputPath),
+            (false, _)     => RasterToRaster(inputPath, outputFmt),
+        };
     }
 
-    private static ConversionResult SvgToRaster(string inputPath, SKEncodedImageFormat format, float scale)
+    // ── SVG → Raster ────────────────────────────────────────────────────────
+
+    private static ConversionResult SvgToRaster(string inputPath, ImageFormat outputFmt, float scale)
     {
         using var svg = new SKSvg();
-        var picture = svg.Load(inputPath) ?? throw new InvalidOperationException("Failed to load SVG.");
+        svg.Load(inputPath);
 
-        var bounds = svg.Picture!.CullRect;
-        int width = Math.Max(1, (int)Math.Ceiling(bounds.Width * scale));
+        if (svg.Picture is null)
+            throw new InvalidOperationException("Failed to parse SVG file.");
+
+        var bounds = svg.Picture.CullRect;
+        int width  = Math.Max(1, (int)Math.Ceiling(bounds.Width  * scale));
         int height = Math.Max(1, (int)Math.Ceiling(bounds.Height * scale));
 
+        // Render SVG to a SkiaSharp bitmap (PNG intermediate)
         using var bitmap = new SKBitmap(width, height);
         using var canvas = new SKCanvas(bitmap);
-
-        // Fill white background for JPEG (no alpha)
-        canvas.Clear(format == SKEncodedImageFormat.Jpeg ? SKColors.White : SKColors.Transparent);
+        bool needsWhite = RequiresWhiteBackground(outputFmt.Id);
+        canvas.Clear(needsWhite ? SKColors.White : SKColors.Transparent);
         canvas.Scale(scale);
         canvas.DrawPicture(svg.Picture);
         canvas.Flush();
 
-        using var image = SKImage.FromBitmap(bitmap);
-        int quality = format == SKEncodedImageFormat.Jpeg ? 90 : 100;
-        using var data = image.Encode(format, quality);
+        using var skImage = SKImage.FromBitmap(bitmap);
+        using var pngData = skImage.Encode(SKEncodedImageFormat.Png, 100);
 
-        var (contentType, ext) = format == SKEncodedImageFormat.Jpeg
-            ? ("image/jpeg", ".jpg")
-            : ("image/png", ".png");
-
-        return new ConversionResult(data.ToArray(), contentType, ext);
+        // Hand off to Magick.NET for final encoding into target format
+        using var magick = new MagickImage(pngData.AsStream());
+        return EncodeMagick(magick, outputFmt);
     }
+
+    // ── Raster → Raster ─────────────────────────────────────────────────────
+
+    private static ConversionResult RasterToRaster(string inputPath, ImageFormat outputFmt)
+    {
+        using var magick = new MagickImage(inputPath);
+        return EncodeMagick(magick, outputFmt);
+    }
+
+    // ── Raster → SVG ────────────────────────────────────────────────────────
 
     private static ConversionResult RasterToSvg(string inputPath)
     {
-        using var bitmap = LoadBitmap(inputPath);
-        var svg = BitmapToSvg(bitmap);
+        using var magick = new MagickImage(inputPath);
+
+        // Normalise to a reasonable size for SVG tracing
+        const int maxDimension = 512;
+        if (magick.Width > maxDimension || magick.Height > maxDimension)
+        {
+            var size = new MagickGeometry(maxDimension, maxDimension) { IgnoreAspectRatio = false };
+            magick.Resize(size);
+        }
+
+        // Convert to SkiaSharp bitmap for the SVG tracer
+        using var ms = new MemoryStream();
+        magick.Write(ms, MagickFormat.Png);
+        ms.Seek(0, SeekOrigin.Begin);
+
+        using var skBitmap = SKBitmap.Decode(ms)
+            ?? throw new InvalidOperationException("Could not decode image for SVG tracing.");
+
+        var svg = BitmapToSvg(skBitmap);
         var bytes = System.Text.Encoding.UTF8.GetBytes(svg);
         return new ConversionResult(bytes, "image/svg+xml", ".svg");
     }
 
-    private static SKBitmap LoadBitmap(string path)
+    // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private static ConversionResult EncodeMagick(MagickImage magick, ImageFormat outputFmt)
     {
-        using var stream = File.OpenRead(path);
-        var bitmap = SKBitmap.Decode(stream) ?? throw new InvalidOperationException("Failed to decode image.");
-        return bitmap;
+        var magickFmt = outputFmt.Id switch
+        {
+            "png"  => MagickFormat.Png,
+            "jpg"  => MagickFormat.Jpeg,
+            "webp" => MagickFormat.WebP,
+            "bmp"  => MagickFormat.Bmp,
+            "gif"  => MagickFormat.Gif,
+            "tiff" => MagickFormat.Tiff,
+            "ico"  => MagickFormat.Ico,
+            "tga"  => MagickFormat.Tga,
+            "avif" => MagickFormat.Avif,
+            "ppm"  => MagickFormat.Ppm,
+            "pgm"  => MagickFormat.Pgm,
+            "pbm"  => MagickFormat.Pbm,
+            "pcx"  => MagickFormat.Pcx,
+            "dds"  => MagickFormat.Dds,
+            "xbm"  => MagickFormat.Xbm,
+            _      => throw new InvalidOperationException($"No Magick mapping for format: {outputFmt.Id}")
+        };
+
+        // Flatten alpha channel for formats that don't support transparency
+        if (RequiresWhiteBackground(outputFmt.Id))
+        {
+            magick.Alpha(AlphaOption.Remove);
+            magick.BackgroundColor = MagickColors.White;
+        }
+
+        using var ms = new MemoryStream();
+        magick.Write(ms, magickFmt);
+        return new ConversionResult(ms.ToArray(), outputFmt.ContentType, outputFmt.Extensions[0]);
     }
 
+    private static bool RequiresWhiteBackground(string formatId) =>
+        formatId is "jpg" or "bmp" or "gif" or "ico" or "ppm" or "pgm" or "pbm" or "pcx";
+
     /// <summary>
-    /// Converts a raster bitmap to SVG using color-region tracing.
-    /// Groups pixels into color blocks and emits SVG rectangles per pixel row-run (RLE),
-    /// producing a compact, scalable SVG representation of the image.
-    /// For best results, images should be relatively small (≤ 800px wide/tall).
+    /// RLE pixel-rectangle SVG tracer. Produces scalable SVG from a SkiaSharp bitmap.
     /// </summary>
     private static string BitmapToSvg(SKBitmap bitmap)
     {
-        // Downscale very large images to keep SVG size reasonable
-        const int maxDimension = 512;
-        SKBitmap workBitmap = bitmap;
-        bool needsDispose = false;
+        int w = bitmap.Width;
+        int h = bitmap.Height;
 
-        if (bitmap.Width > maxDimension || bitmap.Height > maxDimension)
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">""");
+
+        for (int y = 0; y < h; y++)
         {
-            float ratio = Math.Min((float)maxDimension / bitmap.Width, (float)maxDimension / bitmap.Height);
-            int newW = Math.Max(1, (int)(bitmap.Width * ratio));
-            int newH = Math.Max(1, (int)(bitmap.Height * ratio));
-            var info = new SKImageInfo(newW, newH, SKColorType.Rgba8888);
-            workBitmap = bitmap.Resize(info, SKSamplingOptions.Default)!;
-            needsDispose = true;
-        }
-
-        try
-        {
-            int w = workBitmap.Width;
-            int h = workBitmap.Height;
-
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">""");
-
-            // Emit run-length encoded rectangles row by row
-            for (int y = 0; y < h; y++)
+            int x = 0;
+            while (x < w)
             {
-                int x = 0;
-                while (x < w)
-                {
-                    var color = workBitmap.GetPixel(x, y);
+                var color = bitmap.GetPixel(x, y);
+                if (color.Alpha == 0) { x++; continue; }
 
-                    // Skip fully transparent pixels
-                    if (color.Alpha == 0) { x++; continue; }
+                int runEnd = x + 1;
+                while (runEnd < w && bitmap.GetPixel(runEnd, y) == color) runEnd++;
 
-                    // Find run length of same color
-                    int runEnd = x + 1;
-                    while (runEnd < w && workBitmap.GetPixel(runEnd, y) == color)
-                        runEnd++;
-
-                    int runLen = runEnd - x;
-                    string fill = $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
-                    string opacity = color.Alpha < 255 ? $""" opacity="{color.Alpha / 255.0:F2}" """ : " ";
-
-                    sb.AppendLine($"""  <rect x="{x}" y="{y}" width="{runLen}" height="1" fill="{fill}"{opacity}/>""");
-
-                    x = runEnd;
-                }
+                int runLen = runEnd - x;
+                string fill    = $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
+                string opacity = color.Alpha < 255 ? $""" opacity="{color.Alpha / 255.0:F2}" """ : " ";
+                sb.AppendLine($"""  <rect x="{x}" y="{y}" width="{runLen}" height="1" fill="{fill}"{opacity}/>""");
+                x = runEnd;
             }
+        }
 
-            sb.AppendLine("</svg>");
-            return sb.ToString();
-        }
-        finally
-        {
-            if (needsDispose) workBitmap.Dispose();
-        }
+        sb.AppendLine("</svg>");
+        return sb.ToString();
     }
 }
+

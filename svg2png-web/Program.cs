@@ -26,16 +26,10 @@ app.MapGet("/api/preview", (string path, HttpContext ctx) =>
         return Results.NotFound();
 
     var ext = Path.GetExtension(path).ToLowerInvariant();
-    var contentType = ext switch
-    {
-        ".svg"          => "image/svg+xml",
-        ".png"          => "image/png",
-        ".jpg" or ".jpeg" => "image/jpeg",
-        _               => null
-    };
+    var fmt = svg2png_web.Services.ImageConversionService.GetFormatByExtension(path);
+    if (fmt is null || !fmt.CanBeInput) return Results.BadRequest("Unsupported file type.");
 
-    if (contentType is null) return Results.BadRequest("Unsupported file type.");
-    return Results.File(File.ReadAllBytes(path), contentType);
+    return Results.File(File.ReadAllBytes(path), fmt.ContentType);
 });
 
 app.MapStaticAssets();

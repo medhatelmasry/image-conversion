@@ -2,11 +2,12 @@
 @model IndexModel
 @{
     ViewData["Title"] = "Image Converter – Browse Files";
+    var allExts = string.Join(", ", IndexModel.AllFormats.Where(f => f.CanBeInput).SelectMany(f => f.Extensions).Select(e => e.TrimStart('.')).Distinct());
 }
 
 <div class="container-fluid py-4">
-    <h1 class="mb-1"><i class="bi bi-image me-2"></i>Image Format Converter</h1>
-    <p class="text-muted mb-4">Browse to any <strong>.svg</strong>, <strong>.png</strong>, or <strong>.jpg</strong> file and convert it to another format.</p>
+    <h1 class="mb-1"><i class="bi bi-image me-2"></i>Universal Image Converter</h1>
+    <p class="text-muted mb-4">Browse to any image file and convert it to another format. Supports: <code>@allExts</code></p>
 
     <div class="row">
         <!-- Directory navigation -->
@@ -17,7 +18,6 @@
                     <span class="text-truncate small" title="@Model.CurrentDirectory">@Model.CurrentDirectory</span>
                 </div>
                 <div class="card-body p-0">
-                    <!-- Breadcrumb nav -->
                     @if (Model.Breadcrumbs.Any())
                     {
                         <nav class="px-3 pt-2 pb-1">
@@ -61,24 +61,48 @@
 
                         @foreach (var file in Model.ImageFiles)
                         {
-                            var icon = file.Extension.ToLower() == ".svg" ? "bi-filetype-svg" : "bi-file-image";
-                            var badge = file.Extension.ToLower().TrimStart('.');
+                            var ext = file.Extension.ToLower().TrimStart('.');
+                            var icon = ext == "svg" ? "bi-filetype-svg" : "bi-file-image";
                             var isSelected = file.FullName == Model.SelectedFile;
                             <li class="list-group-item list-group-item-action py-1 @(isSelected ? "active" : "")">
                                 <a href="?dir=@Uri.EscapeDataString(Model.CurrentDirectory)&file=@Uri.EscapeDataString(file.FullName)"
                                    class="text-decoration-none @(isSelected ? "text-white" : "text-body") d-flex align-items-center gap-2">
                                     <i class="bi @icon flex-shrink-0"></i>
                                     <span class="text-truncate flex-grow-1">@file.Name</span>
-                                    <span class="badge @(isSelected ? "bg-light text-dark" : "bg-secondary") text-uppercase" style="font-size:.65rem">@badge</span>
+                                    <span class="badge @(isSelected ? "bg-light text-dark" : "bg-secondary") text-uppercase" style="font-size:.65rem">@ext</span>
                                 </a>
                             </li>
                         }
 
                         @if (!Model.SubDirectories.Any() && !Model.ImageFiles.Any())
                         {
-                            <li class="list-group-item text-muted small py-3 text-center">No images or folders here</li>
+                            <li class="list-group-item text-muted small py-3 text-center">No supported images or folders here</li>
                         }
                     </ul>
+                </div>
+            </div>
+
+            <!-- Supported formats reference -->
+            <div class="card shadow-sm">
+                <div class="card-header small fw-semibold">
+                    <i class="bi bi-info-circle me-1"></i>Supported Formats
+                </div>
+                <div class="card-body p-2">
+                    <table class="table table-sm table-borderless mb-0" style="font-size:.78rem">
+                        <thead class="table-light">
+                            <tr><th>Format</th><th class="text-center">Input</th><th class="text-center">Output</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var fmt in IndexModel.AllFormats)
+                            {
+                                <tr>
+                                    <td>@fmt.DisplayName <span class="text-muted">(@string.Join(", ", fmt.Extensions))</span></td>
+                                    <td class="text-center">@(fmt.CanBeInput  ? "✓" : "–")</td>
+                                    <td class="text-center">@(fmt.CanBeOutput ? "✓" : "–")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
@@ -87,28 +111,32 @@
         <div class="col-md-7 col-lg-8">
             @if (!string.IsNullOrEmpty(Model.SelectedFile))
             {
-                <div class="card shadow-sm">
-                    <div class="card-header">
-                        <i class="bi bi-sliders me-2"></i>Convert: <strong>@Model.SelectedFileName</strong>
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-sliders me-2"></i>Convert: <strong>@Model.SelectedFileName</strong></span>
+                        @if (Model.SelectedFormat != null)
+                        {
+                            <span class="badge bg-secondary">@Model.SelectedFormat.DisplayName input</span>
+                        }
                     </div>
                     <div class="card-body">
                         <form method="post" asp-page-handler="Convert">
                             <input type="hidden" name="inputPath" value="@Model.SelectedFile" />
 
                             <div class="row g-3 align-items-end">
-                                <div class="col-sm-4">
+                                <div class="col-sm-5">
                                     <label class="form-label fw-semibold">Output Format</label>
                                     <select name="outputFormat" class="form-select">
                                         @foreach (var fmt in Model.AvailableFormats)
                                         {
-                                            <option value="@fmt">@fmt.ToString().ToUpper()</option>
+                                            <option value="@fmt.Id">@fmt.DisplayName (@fmt.Extensions[0])</option>
                                         }
                                     </select>
                                 </div>
 
                                 @if (Model.IsSvgSelected)
                                 {
-                                    <div class="col-sm-4">
+                                    <div class="col-sm-3">
                                         <label class="form-label fw-semibold">Scale</label>
                                         <select name="scale" class="form-select">
                                             <option value="1">1× (original)</option>
@@ -121,29 +149,32 @@
 
                                 <div class="col-sm-4">
                                     <button type="submit" class="btn btn-primary w-100">
-                                        <i class="bi bi-arrow-left-right me-1"></i>Convert
+                                        <i class="bi bi-arrow-left-right me-1"></i>Convert &amp; Download
                                     </button>
                                 </div>
                             </div>
                         </form>
 
-                        <!-- Preview of selected file -->
                         <hr />
                         <h6 class="text-muted">Preview</h6>
-                        @if (Model.IsSvgSelected)
-                        {
-                            <div class="border rounded p-2 bg-light text-center">
+                        <div class="border rounded p-2 bg-light text-center">
+                            @{
+                                var previewableIds = new[] { "svg", "png", "jpg", "webp", "bmp", "gif", "ico", "avif" };
+                                var canPreview = Model.SelectedFormat != null && previewableIds.Contains(Model.SelectedFormat.Id);
+                            }
+                            @if (canPreview)
+                            {
                                 <img src="/api/preview?path=@Uri.EscapeDataString(Model.SelectedFile)"
-                                     alt="SVG preview" class="img-fluid" style="max-height:300px" />
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="border rounded p-2 bg-light text-center">
-                                <img src="/api/preview?path=@Uri.EscapeDataString(Model.SelectedFile)"
-                                     alt="Image preview" class="img-fluid" style="max-height:300px" />
-                            </div>
-                        }
+                                     alt="Preview" class="img-fluid" style="max-height:300px" />
+                            }
+                            else
+                            {
+                                <div class="text-muted py-4">
+                                    <i class="bi bi-eye-slash display-6 d-block mb-2"></i>
+                                    Preview not available for @Model.SelectedFormat?.DisplayName files
+                                </div>
+                            }
+                        </div>
                     </div>
                 </div>
             }
@@ -153,7 +184,7 @@
                     <div class="card-body d-flex flex-column justify-content-center align-items-center text-muted py-5">
                         <i class="bi bi-arrow-left-circle display-4 mb-3"></i>
                         <p class="lead">Select an image file from the browser</p>
-                        <p class="small">Supported: <code>.svg</code>, <code>.png</code>, <code>.jpg</code></p>
+                        <p class="small">@(IndexModel.AllFormats.Count(f => f.CanBeInput)) input formats supported</p>
                     </div>
                 </div>
             }
