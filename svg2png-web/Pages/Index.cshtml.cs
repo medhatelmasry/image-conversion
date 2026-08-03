@@ -42,14 +42,14 @@ public class IndexModel(ImageConversionService converter) : PageModel
         BuildBreadcrumbs();
     }
 
-    public IActionResult OnPostConvert(string inputPath, string outputFormat, float scale = 1.0f)
+    public IActionResult OnPostConvert(string inputPath, string outputFormat, float scale = 1.0f, string? tag = null)
     {
         if (!System.IO.File.Exists(inputPath))
             return BadRequest("File not found.");
 
         try
         {
-            var result = converter.Convert(inputPath, outputFormat, scale);
+            var result = converter.Convert(inputPath, outputFormat, scale, tag);
             string baseName = Path.GetFileNameWithoutExtension(inputPath);
             string downloadName = baseName + result.FileExtension;
             return new FileContentResult(result.Data, result.ContentType)
