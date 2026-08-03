@@ -17,6 +17,7 @@ public record ImageFormat(
 );
 
 public record ConversionResult(byte[] Data, string ContentType, string FileExtension);
+public record ImageTag(string Name, string Value);
 
 public class ImageConversionService
 {
@@ -100,6 +101,29 @@ public class ImageConversionService
             result = ApplyTag(result, outputFmt, tag.Trim());
 
         return result;
+    }
+
+    public IReadOnlyList<ImageTag> ReadTags(string inputPath)
+    {
+        if (!File.Exists(inputPath))
+            throw new FileNotFoundException("File not found.", inputPath);
+
+        using var magick = new MagickImage(inputPath);
+
+        var tags = new List<ImageTag>();
+        AddTagIfPresent(tags, "comment", magick.GetAttribute("comment"));
+        AddTagIfPresent(tags, "description", magick.GetAttribute("description"));
+        AddTagIfPresent(tags, "label", magick.GetAttribute("label"));
+        AddTagIfPresent(tags, "caption", magick.GetAttribute("caption"));
+        AddTagIfPresent(tags, "title", magick.GetAttribute("title"));
+
+        // Keep one value per key and avoid duplicate values repeated under different keys.
+        return tags
+            .GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .GroupBy(t => t.Value, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .ToList();
     }
 
     // ── SVG → Raster ────────────────────────────────────────────────────────
@@ -201,6 +225,12 @@ public class ImageConversionService
         return new ConversionResult(ms.ToArray(), result.ContentType, result.FileExtension);
     }
 
+    private static void AddTagIfPresent(List<ImageTag> tags, string name, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+            tags.Add(new ImageTag(name, value.Trim()));
+    }
+
     private static ConversionResult EncodeMagick(MagickImage magick, ImageFormat outputFmt)
     {
         var magickFmt = outputFmt.Id switch
@@ -272,4 +302,3 @@ public class ImageConversionService
         return sb.ToString();
     }
 }
-

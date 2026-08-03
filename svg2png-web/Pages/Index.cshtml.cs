@@ -21,6 +21,8 @@ public class IndexModel(ImageConversionService converter) : PageModel
     public IEnumerable<ImageFormat> AvailableFormats { get; private set; } = [];
     public bool IsSvgSelected { get; private set; }
     public ImageFormat? SelectedFormat { get; private set; }
+    public IReadOnlyList<ImageTag> SelectedTags { get; private set; } = [];
+    public string? SelectedTagsError { get; private set; }
 
     public void OnGet(string? dir, string? file)
     {
@@ -36,6 +38,15 @@ public class IndexModel(ImageConversionService converter) : PageModel
                 SelectedFormat = fmt;
                 AvailableFormats = ImageConversionService.GetAvailableOutputFormats(file);
                 IsSvgSelected = ImageConversionService.IsSvg(file);
+                try
+                {
+                    SelectedTags = converter.ReadTags(file);
+                }
+                catch (Exception ex)
+                {
+                    SelectedTagsError = ex.Message;
+                    SelectedTags = [];
+                }
             }
         }
 
@@ -111,6 +122,5 @@ public class IndexModel(ImageConversionService converter) : PageModel
 
     public record Breadcrumb(string Label, string Path);
 }
-
 
 
