@@ -78,7 +78,7 @@ public class ImageConversionService
         }
     }
 
-    public ConversionResult Convert(string inputPath, string outputFormatId, float scale = 1.0f)
+    public ConversionResult Convert(string inputPath, string outputFormatId, float scale = 1.0f, string? tag = null)
     {
         var outputFmt = GetFormatById(outputFormatId)
             ?? throw new InvalidOperationException($"Unknown output format: {outputFormatId}");
@@ -88,13 +88,18 @@ public class ImageConversionService
 
         bool inputIsSvg = IsSvg(inputPath);
 
-        return (inputIsSvg, outputFmt.Id) switch
+        var result = (inputIsSvg, outputFmt.Id) switch
         {
             (true, "svg")  => throw new InvalidOperationException("Input is already SVG."),
             (true, _)      => SvgToRaster(inputPath, outputFmt, scale),
             (false, "svg") => RasterToSvg(inputPath),
             (false, _)     => RasterToRaster(inputPath, outputFmt),
         };
+
+        if (!string.IsNullOrWhiteSpace(tag) && outputFmt.Id != "svg")
+            result = ApplyTag(result, outputFmt, tag.Trim());
+
+        return result;
     }
 
     // ── SVG → Raster ────────────────────────────────────────────────────────
@@ -164,6 +169,37 @@ public class ImageConversionService
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private static ConversionResult ApplyTag(ConversionResult result, ImageFormat outputFmt, string tag)
+    {
+        using var magick = new MagickImage(result.Data);
+        magick.SetAttribute("comment", tag);
+        magick.SetAttribute("description", tag);
+
+        var magickFmt = outputFmt.Id switch
+        {
+            "png"  => MagickFormat.Png,
+            "jpg"  => MagickFormat.Jpeg,
+            "webp" => MagickFormat.WebP,
+            "bmp"  => MagickFormat.Bmp,
+            "gif"  => MagickFormat.Gif,
+            "tiff" => MagickFormat.Tiff,
+            "ico"  => MagickFormat.Ico,
+            "tga"  => MagickFormat.Tga,
+            "avif" => MagickFormat.Avif,
+            "ppm"  => MagickFormat.Ppm,
+            "pgm"  => MagickFormat.Pgm,
+            "pbm"  => MagickFormat.Pbm,
+            "pcx"  => MagickFormat.Pcx,
+            "dds"  => MagickFormat.Dds,
+            "xbm"  => MagickFormat.Xbm,
+            _      => throw new InvalidOperationException($"No Magick mapping for format: {outputFmt.Id}")
+        };
+
+        using var ms = new MemoryStream();
+        magick.Write(ms, magickFmt);
+        return new ConversionResult(ms.ToArray(), result.ContentType, result.FileExtension);
+    }
 
     private static ConversionResult EncodeMagick(MagickImage magick, ImageFormat outputFmt)
     {
